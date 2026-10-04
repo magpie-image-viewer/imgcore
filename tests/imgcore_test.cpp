@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 // Copyright (c) 2026 the magpie-image-viewer authors
 #include "imgcore/imgcore.hpp"
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <new>
@@ -66,11 +67,49 @@ static void test_view()
     CHECK(ic::ImageView<const float>::from(&up, IC_GREY).at(0, 0) == 18.f);
 }
 
+static void test_pool()
+{
+    CHECK(ic::resolve_threads(1, 0) == 1);
+    CHECK(ic::resolve_threads(3, 2) == 2);
+    CHECK(ic::resolve_threads(0, 4) >= 1 && ic::resolve_threads(0, 4) <= 4);
+    for (int threads : {0, 1, 2, 3, 8}) {
+        std::vector<int> out(1000, -1), worker_ok(1000, 0);
+        const int n = ic::resolve_threads(threads, 0);
+        ic::parallel_for(threads, 1000, [&](int t, int w) {
+            out[t] = t * 2;
+            worker_ok[t] = w >= 0 && w < n;
+        });
+        for (int t = 0; t < 1000; t++) CHECK(out[t] == t * 2 && worker_ok[t]);
+    }
+    // nested calls run serially instead of deadlocking
+    std::vector<std::atomic<int>> sum(8); // atomic: a nested call on the caller thread may use a temporary pool
+    for (auto &x : sum) x = 0;
+    ic::parallel_for(4, 8, [&](int t, int) { ic::parallel_for(4, 10, [&](int, int) { sum[t]++; }); });
+    for (auto &s : sum) CHECK(s.load() == 10);
+    // two callers at once both finish
+    std::vector<int> a(500, 0), b(500, 0);
+    std::thread th([&] { ic::parallel_for(4, 500, [&](int t, int) { a[t] = 1; }); });
+    ic::parallel_for(4, 500, [&](int t, int) { b[t] = 1; });
+    th.join();
+    for (int t = 0; t < 500; t++) CHECK(a[t] == 1 && b[t] == 1);
+    // an exception from a task reaches the caller after all tasks stop
+    bool caught = false;
+    try {
+        ic::parallel_for(4, 100, [&](int t, int) {
+            if (t == 37) throw ic::error(IC_E_ARG, "task 37");
+        });
+    } catch (const ic::error &e) {
+        caught = e.status() == IC_E_ARG;
+    }
+    CHECK(caught);
+}
+
 int main()
 {
     test_guard();
     test_box();
     test_view();
+    test_pool();
     std::printf(failures ? "imgcore_test: %d failures\n" : "imgcore_test: ok\n", failures);
     return failures ? 1 : 0;
 }

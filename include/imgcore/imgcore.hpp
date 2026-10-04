@@ -3,4 +3,5 @@
 #pragma once
 #include "imgcore/error.hpp"
 #include "imgcore/imgcore.h"
+#include "imgcore/pool.hpp"
 #include "imgcore/view.hpp"

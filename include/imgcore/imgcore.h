@@ -31,16 +31,17 @@ typedef enum ic_pixel { IC_U8 = 1, IC_U16 = 2, IC_F32 = 3 } ic_pixel;
 
 typedef enum ic_layout {
     IC_GREY = 1,     /* one channel */
-    IC_RGB8 = 2,     /* three interleaved channels, pixel must be IC_U8; width counts pixels, stride counts bytes */
-    IC_CFA_RGGB = 3  /* one Bayer mosaic channel; the phase is described by the producing library */
+    IC_RGB8 = 2, /* three interleaved channels, pixel must be IC_U8; width counts pixels, stride counts elements (u8
+                      values, so bytes) */
+    IC_CFA_RGGB = 3 /* one Bayer mosaic channel; the phase is described by the producing library */
 } ic_layout;
 
 typedef struct ic_image {
     void *data;
     int32_t width, height;
     ptrdiff_t stride; /* elements between the starts of two rows */
-    ic_pixel pixel;
-    ic_layout layout;
+    int32_t pixel; /* an ic_pixel value; fixed width, since the size of an enum type is implementation-defined in C */
+    int32_t layout; /* an ic_layout value */
 } ic_image;
 
 typedef struct ic_box {

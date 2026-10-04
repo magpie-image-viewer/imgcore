@@ -2,6 +2,8 @@
 // Copyright (c) 2026 the magpie-image-viewer authors
 #include "imgcore/imgcore.hpp"
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <new>
@@ -43,6 +45,15 @@ static void test_box()
     ic_box c = b;
     CHECK(c.x0 == 2 && c.y1 == 7);
 }
+
+static_assert(sizeof(ic_box) == 16, "ic_box is four int32");
+#if INTPTR_MAX == INT64_MAX
+static_assert(sizeof(ic_image) == 32, "ic_image layout");
+static_assert(offsetof(ic_image, data) == 0 && offsetof(ic_image, width) == 8 && offsetof(ic_image, height) == 12 &&
+                  offsetof(ic_image, stride) == 16 && offsetof(ic_image, pixel) == 24 &&
+                  offsetof(ic_image, layout) == 28,
+              "ic_image field offsets");
+#endif
 
 static void test_view()
 {

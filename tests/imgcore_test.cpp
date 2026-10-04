@@ -86,6 +86,16 @@ static void test_pool()
     for (auto &x : sum) x = 0;
     ic::parallel_for(4, 8, [&](int t, int) { ic::parallel_for(4, 10, [&](int, int) { sum[t]++; }); });
     for (auto &s : sum) CHECK(s.load() == 10);
+    // a nested call runs every inner task with worker == 0, on every outer worker including the caller
+    std::atomic<int> bad_worker{0}, inner_total{0};
+    ic::parallel_for(4, 64, [&](int, int) {
+        ic::parallel_for(4, 10, [&](int, int w) {
+            if (w != 0) bad_worker++;
+            inner_total++;
+        });
+    });
+    CHECK(bad_worker.load() == 0 && inner_total.load() == 640);
+    CHECK(!ic::detail::in_worker());
     // two callers at once both finish
     std::vector<int> a(500, 0), b(500, 0);
     std::thread th([&] { ic::parallel_for(4, 500, [&](int t, int) { a[t] = 1; }); });
@@ -102,6 +112,7 @@ static void test_pool()
         caught = e.status() == IC_E_ARG;
     }
     CHECK(caught);
+    CHECK(!ic::detail::in_worker());
 }
 
 static void test_isa()

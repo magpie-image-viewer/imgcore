@@ -14,8 +14,9 @@
  * for each other and never deadlock. The shared pool has min(hardware_concurrency, 64) threads, is created on first
  * use and kept for the life of the process. A run with max_workers = n lets only workers 0 .. n - 1 take tasks, so
  * per-worker scratch sized n stays valid and results do not depend on the machine's core count. Nested parallelism is
- * not a goal: in_worker() is true on pool worker threads only, so a task on the caller thread (worker 0) that calls
- * parallel_for again finds the shared pool locked by its own outer call and gets a temporary pool (correct, slower). */
+ * not a goal: parallel_for marks the calling thread as a worker for the duration of the run (in_worker(), restored
+ * on exit, also when a task throws), so a nested call from a task on any worker, the caller included, runs serially
+ * on that thread with worker 0. */
 #pragma once
 #include <atomic>
 #include <condition_variable>
@@ -141,6 +142,14 @@ class Pool {
 };
 
 namespace detail {
+// Marks the current thread as a pool worker; restores the previous state on exit, also on an exception.
+struct WorkerMark {
+    bool saved;
+    WorkerMark() : saved(in_worker()) { in_worker() = true; }
+    ~WorkerMark() { in_worker() = saved; }
+    WorkerMark(const WorkerMark &) = delete;
+    WorkerMark &operator=(const WorkerMark &) = delete;
+};
 struct Shared {
     std::mutex busy;
     Pool pool{hardware_threads()};
@@ -161,7 +170,7 @@ inline int resolve_threads(int threads, int cap)
 }
 
 // Runs fn(task, worker) for task 0 .. ntasks - 1 with up to resolve_threads(threads, 0) workers (worker < that
-// count). Nested calls and threads == 1 run on the caller. A second concurrent caller gets a temporary pool.
+// count). Nested calls and threads == 1 run on the caller; the calling thread counts as a worker during the run. A second concurrent caller gets a temporary pool.
 inline void parallel_for(int threads, int ntasks, const std::function<void(int, int)> &fn)
 {
     const int n = resolve_threads(threads, 0);
@@ -169,6 +178,7 @@ inline void parallel_for(int threads, int ntasks, const std::function<void(int, 
         for (int i = 0; i < ntasks; i++) fn(i, 0);
         return;
     }
+    detail::WorkerMark mark; // nested calls from a task on this thread run serially
     detail::Shared &s = detail::shared();
     std::unique_lock<std::mutex> lk(s.busy, std::try_to_lock);
     if (lk.owns_lock()) {

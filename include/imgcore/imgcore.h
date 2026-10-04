@@ -48,10 +48,7 @@ typedef struct ic_box {
 } ic_box;
 
 /* Size in bytes of one element of the pixel type, 0 for an unknown type. */
-static inline size_t ic_pixel_size(ic_pixel p)
-{
-    return p == IC_U8 ? 1u : p == IC_U16 ? 2u : p == IC_F32 ? 4u : 0u;
-}
+static inline size_t ic_pixel_size(ic_pixel p) { return p == IC_U8 ? 1u : p == IC_U16 ? 2u : p == IC_F32 ? 4u : 0u; }
 
 #ifdef __cplusplus
 }

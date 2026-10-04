@@ -170,7 +170,8 @@ inline int resolve_threads(int threads, int cap)
 }
 
 // Runs fn(task, worker) for task 0 .. ntasks - 1 with up to resolve_threads(threads, 0) workers (worker < that
-// count). Nested calls and threads == 1 run on the caller; the calling thread counts as a worker during the run. A second concurrent caller gets a temporary pool.
+// count). Nested calls and threads == 1 run on the caller; the calling thread counts as a worker during the run. A
+// second concurrent caller gets a temporary pool.
 inline void parallel_for(int threads, int ntasks, const std::function<void(int, int)> &fn)
 {
     const int n = resolve_threads(threads, 0);

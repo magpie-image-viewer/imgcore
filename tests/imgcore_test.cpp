@@ -104,12 +104,21 @@ static void test_pool()
     CHECK(caught);
 }
 
+static void test_isa()
+{
+    CHECK(ic::isa_available(ic::Isa::scalar));
+    CHECK(ic::isa_available(ic::best_isa()));
+    CHECK(std::strcmp(ic::isa_name(ic::Isa::scalar), "scalar") == 0);
+}
+
 int main()
 {
     test_guard();
     test_box();
     test_view();
     test_pool();
+    test_isa();
+    std::printf("best isa: %s\n", ic::isa_name(ic::best_isa()));
     std::printf(failures ? "imgcore_test: %d failures\n" : "imgcore_test: ok\n", failures);
     return failures ? 1 : 0;
 }

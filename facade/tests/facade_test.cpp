@@ -29,7 +29,6 @@ static void test_library()
     CHECK(imc_crxfast_abi() == CRXFAST_ABI_VERSION);
     CHECK(imc_sharp_abi() == SHARP_ABI_VERSION);
     CHECK(imc_check() == IC_OK);
-    CHECK(imc_result_count() == 0);
 }
 
 static void test_buf()
@@ -54,11 +53,29 @@ static void test_buf()
     CHECK(imc_open("/nonexistent.cr3", &f) != IC_OK && f == nullptr);
 }
 
-static void test_stubs()
+/* Magpie's constants (rawfeat, rawgate, rawcrop, framenoise) as of 2026-10-26 */
+static imc_raw_params magpie_params()
+{
+    imc_raw_params p{};
+    p.version = IMC_RAW_PARAMS_VERSION;
+    p.margin = 16, p.ob_row_pad = 16, p.band_top = 16, p.band_rows = 512, p.band_lead = 128;
+    p.rb_margin = 32, p.rb_min = 32, p.pad = 2, p.shrink_margin = 16, p.exclude_px = 64;
+    p.ob_inset[0] = 8, p.ob_inset[1] = 10, p.ob_min_w = 46, p.ob_guard = 8, p.ob_scan_past = 8;
+    p.ob_ref[0] = 64, p.ob_ref[1] = 40, p.ob_black_min_w = 32, p.ob_block = 16, p.ob_band_min = 128;
+    p.ob_settle_k = 4.0, p.ob_step_min = 6.0;
+    return p;
+}
+
+static void test_args()
 {
     imc_rate_request rq{};
-    CHECK(imc_rate(nullptr, &rq, nullptr, 0) == IMC_E_UNSUPPORTED);
-    CHECK(imc_rerate(nullptr, &rq, nullptr, 0) == IMC_E_UNSUPPORTED);
+    rq.version = IMC_RATE_REQUEST_VERSION;
+    double v[64];
+    CHECK(imc_rate(nullptr, &rq, v, 64) == IC_E_ARG);
+    CHECK(imc_result_count() > 0 && imc_result_name(0) && !imc_result_name(imc_result_count()));
+    CHECK(imc_linked_symbol(IMC_SYM_CRXFAST_OPEN) == reinterpret_cast<void *>(&crxfast_open));
+    imc_raw_params p = magpie_params();
+    CHECK(imc_set_raw_params(&p) == IC_OK);
 }
 
 static void test_cr3(const char *path)
@@ -119,6 +136,31 @@ static void test_cr3(const char *path)
     CHECK(std::memcmp(ea, eb, sizeof ea) == 0 || (std::isnan(ea[0]) && std::isnan(eb[0])));
     CHECK(imc_measure_tiles(g, &gb, 400.0f, tiles, 2, fa.data(), fa.size() - 1, ea) == IC_E_ARG);
 
+    // the RAW read composite: a box in the image centre, then a box inside it (no decode), the same numbers as fresh
+    imc_raw_params p = magpie_params();
+    ic_box bx{ci.cwidth / 2 - 200, ci.cheight / 2 - 150, ci.cwidth / 2 + 200, ci.cheight / 2 + 150};
+    ic_box in{bx.x0 + 100, bx.y0 + 75, bx.x1 - 100, bx.y1}; /* same bottom row: the band above it stays inside */
+    imc_raw_read_result r1{}, r2{}, r3{};
+    CHECK(imc_raw_read(f, &p, &bx, IMC_RAW_WIDEN, 1, &r1) == IC_OK && r1.decoded == 1 && r1.why == IMC_RAW_OK);
+    CHECK(r1.window[0] < r1.window[2] && r1.nf_status >= 0 && r1.obv[1] > 0);
+    CHECK(imc_raw_read(f, &p, &in, IMC_RAW_WIDEN, 1, &r2) == IC_OK && r2.decoded == 0);
+    imc_frame_drop_band(f);
+    CHECK(imc_raw_read(f, &p, &in, IMC_RAW_WIDEN, 1, &r3) == IC_OK && r3.decoded == 1);
+    r2.ms_decode = r3.ms_decode = r2.ms_noise = r3.ms_noise = r2.nf_ms = r3.nf_ms = 0;
+    r2.decoded = r3.decoded = 0;
+    CHECK(std::memcmp(&r2, &r3, sizeof r2) == 0 || (std::isnan(r2.nf_a) && std::isnan(r3.nf_a)));
+    imc_buf *kept = nullptr;
+    ic_box kr{};
+    CHECK(imc_frame_band(f, &kept, &kr) == IC_OK && kept && kr.y0 == r3.read[1]);
+    imc_buf_release(kept);
+    ic_box far{-5000, -5000, -4000, -4000};
+    CHECK(imc_raw_read(f, &p, &far, 0, 1, &r1) == IC_OK && r1.why == IMC_RAW_OUTSIDE);
+    imc_frame *ad = nullptr;
+    CHECK(imc_frame_adopt(h, &ad) == IC_OK && ad);
+    CHECK(imc_raw_read(ad, &p, &in, IMC_RAW_WIDEN, 1, &r1) == IC_OK && r1.decoded == 1 && r1.why == IMC_RAW_OK);
+    imc_close(ad); /* does not close h */
+    CHECK(crxfast_get_info(h, &ci) == IC_OK);
+
     imc_buf_release(g);
     imc_buf_release(ob);
     imc_buf_release(b);
@@ -130,7 +172,7 @@ int main()
 {
     test_library();
     test_buf();
-    test_stubs();
+    test_args();
     const char *cr3 = std::getenv("IMC_TEST_CR3");
     if (cr3 && *cr3) test_cr3(cr3);
     else std::printf("IMC_TEST_CR3 unset: CR3 checks skipped\n");

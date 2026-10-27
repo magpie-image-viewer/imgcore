@@ -20,5 +20,6 @@ Box Edges wrappers, all checked bit-identical against direct library calls. `imc
 caller opened (a binding that loaded crxfast and sharplib itself checks `imc_linked_symbol` first: the facade must share
 those instances). `imc_raw_read` is Magpie's RAW read in one call (window geometry, one decode from column 0, the Dark
 Strip, read-noise variances, Frame Noise); the frame keeps the decoded read, so a later read inside it decodes nothing.
-`imc_rate` / `imc_rerate` serve the RAW side through it (named values); the JPEG side and the blur meter return
-`IMC_E_UNSUPPORTED`.
+`imc_rate` / `imc_rerate` serve the RAW side through it (named values). `imc_jpeg_read` is the JPEG side of the first pass in one
+call (grey decode of the box region, Box Edges, tone percentiles); the frame keeps the grey, so a re-rate inside it decodes
+nothing. `imc_rate` with the JPEG or blur flag still returns `IMC_E_UNSUPPORTED` (the caller uses `imc_jpeg_read`).

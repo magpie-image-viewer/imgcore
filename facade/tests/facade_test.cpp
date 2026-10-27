@@ -7,6 +7,8 @@
 #include "sharp/core.h"
 #include "sharp/measure.h"
 #include "sharp/rawfeat.h"
+#include "sharp/cr3.h"
+#include "sharp/jpeg.h"
 
 #include <cmath>
 #include <cstdio>
@@ -160,6 +162,40 @@ static void test_cr3(const char *path)
     CHECK(imc_raw_read(ad, &p, &in, IMC_RAW_WIDEN, 1, &r1) == IC_OK && r1.decoded == 1 && r1.why == IMC_RAW_OK);
     imc_close(ad); /* does not close h */
     CHECK(crxfast_get_info(h, &ci) == IC_OK);
+
+    // the JPEG composite: decode + Box Edges + percentiles equal the separate calls; a box inside the kept grey decodes nothing
+    sharp_blob *jb = nullptr;
+    CHECK(sharp_cr3_jpeg(path, &jb) == IC_OK && jb);
+    if (jb) {
+        const ic_box rg{1000, 800, 1800, 1400}, jbx{200, 150, 600, 450};
+        const double qs[3] = {1, 50, 99};
+        std::vector<unsigned char> j1(sharp_struct_size(SHARP_STRUCT_FEATURES)), j2(j1.size()), j3(j1.size());
+        imc_jpeg_result jr{}, jr2{};
+        CHECK(imc_jpeg_read(f, jb->data, jb->size, &rg, &jbx, 400.0f, tiles, 2, qs, 3, j1.data(), j1.size(), &jr) ==
+                  IC_OK &&
+              jr.decoded == 1);
+        std::vector<uint8_t> grey(800 * 600);
+        ic_image gi{grey.data(), 800, 600, 800, IC_U8, IC_GREY};
+        CHECK(sharp_jpeg_decode(jb->data, jb->size, &rg, 1, &gi) == IC_OK);
+        float q2[2];
+        double p2[3];
+        CHECK(sharp_measure_tiles(&gi, &jbx, 400.0f, tiles, 2, reinterpret_cast<sharp_features *>(j2.data()), q2) ==
+              jr.rc);
+        CHECK(sharp_u8_percentiles(&gi, &jbx, qs, 3, p2) == IC_OK);
+        reinterpret_cast<sharp_features *>(j1.data())->ms = 0;
+        reinterpret_cast<sharp_features *>(j2.data())->ms = 0;
+        CHECK(std::memcmp(j1.data(), j2.data(), j1.size()) == 0);
+        CHECK(std::memcmp(p2, jr.pct, sizeof p2) == 0);
+        const ic_box inner{1100, 900, 1700, 1300}, ibx{100, 50, 500, 350};
+        CHECK(imc_jpeg_read(f, jb->data, jb->size, &inner, &ibx, 400.0f, tiles, 2, qs, 3, j3.data(), j3.size(), &jr2) ==
+                  IC_OK &&
+              jr2.decoded == 0);
+        imc_buf *kj = nullptr;
+        ic_box kr2{};
+        CHECK(imc_frame_jpeg(f, &kj, &kr2) == IC_OK && kj && kr2.x0 == rg.x0);
+        imc_buf_release(kj);
+        sharp_free_blob(jb);
+    }
 
     imc_buf_release(g);
     imc_buf_release(ob);

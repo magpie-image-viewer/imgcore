@@ -6,6 +6,7 @@
 #include "crxfast/crxfast.h"
 #include "imgcore/error.hpp"
 #include "sharp/core.h"
+#include "sharp/jpeg.h"
 #include "sharp/measure.h"
 #include "sharp/rawfeat.h"
 
@@ -30,6 +31,8 @@ struct imc_frame {
     bool owned = true;       /* imc_close closes h (false for imc_frame_adopt) */
     imc_buf *band = nullptr; /* the last decoded read (imc_raw_read), or NULL */
     ic_box band_rect{};      /* its sensor rectangle */
+    imc_buf *jpeg = nullptr; /* the last decoded JPEG grey (imc_jpeg_read), or NULL */
+    ic_box jpeg_rect{};      /* its image rectangle */
 };
 
 namespace {
@@ -232,6 +235,7 @@ void imc_close(imc_frame *f)
 {
     if (!f) return;
     imc_buf_release(f->band);
+    imc_buf_release(f->jpeg);
     if (f->h && f->owned) crxfast_close(f->h);
     delete f;
 }
@@ -332,6 +336,86 @@ ic_status imc_decode(imc_frame *f, const ic_box *win, int32_t plane_mask, int32_
             return s;
         }
         *out = b;
+        return IC_OK;
+    });
+}
+
+ic_status imc_frame_jpeg(imc_frame *f, imc_buf **out, ic_box *rect)
+{
+    if (out) *out = nullptr;
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(f != nullptr && out != nullptr, "imc_frame_jpeg: NULL argument");
+        if (f->jpeg) {
+            imc_buf_retain(f->jpeg);
+            *out = f->jpeg;
+            if (rect) *rect = f->jpeg_rect;
+        }
+        return IC_OK;
+    });
+}
+
+ic_status imc_jpeg_read(imc_frame *f, const void *jpeg, size_t size, const ic_box *region, const ic_box *box, float iso,
+                        const int32_t *tiles, int32_t n_tiles, const double *q, int32_t n_q, void *features,
+                        size_t features_size, imc_jpeg_result *out)
+{
+    return ic::api_guard([&]() -> ic_status {
+        ic::require(jpeg != nullptr && region != nullptr && box != nullptr && out != nullptr && features != nullptr,
+                    "imc_jpeg_read: NULL argument");
+        ic::require(features_size == static_cast<size_t>(sharp_struct_size(SHARP_STRUCT_FEATURES)),
+                    "imc_jpeg_read: features_size is not sizeof(sharp_features)");
+        ic::require(n_tiles >= 0 && n_tiles <= 8 && n_q >= 0 && n_q <= 16 && (n_q == 0 || q != nullptr),
+                    "imc_jpeg_read: bad tiles or percentiles");
+        ic::require(region->x1 > region->x0 && region->y1 > region->y0, "imc_jpeg_read: empty region");
+        imc_jpeg_result r{};
+        r.version = IMC_JPEG_READ_VERSION;
+        r.n_q = n_q;
+        for (float &v : r.es_q75) v = NAN;
+        for (double &v : r.pct) v = NAN;
+        const double t0 = now_ms();
+        /* the grey of region: the frame's kept decode when it covers region at an even offset, else one decode */
+        imc_buf *buf = nullptr;
+        ic_box at{0, 0, 0, 0}; /* region in the buffer's pixels */
+        const ic_box &k = f ? f->jpeg_rect : at;
+        if (f && f->jpeg && k.x0 <= region->x0 && k.y0 <= region->y0 && k.x1 >= region->x1 && k.y1 >= region->y1 &&
+            ((region->x0 - k.x0) % 2) == 0 && ((region->y0 - k.y0) % 2) == 0) {
+            buf = f->jpeg;
+            imc_buf_retain(buf);
+            at = ic_box{region->x0 - k.x0, region->y0 - k.y0, region->x1 - k.x0, region->y1 - k.y0};
+        } else {
+            ic_status s = imc_buf_new(region->x1 - region->x0, region->y1 - region->y0, IC_U8, IC_GREY, &buf);
+            if (s != IC_OK) return s;
+            s = sharp_jpeg_decode(jpeg, size, region, 1, &buf->img);
+            if (s != IC_OK) {
+                ic::set_error(sharp_last_error());
+                imc_buf_release(buf);
+                return s;
+            }
+            if (f) {
+                imc_buf_release(f->jpeg);
+                f->jpeg = buf;
+                f->jpeg_rect = *region;
+                imc_buf_retain(buf);
+            }
+            at = ic_box{0, 0, region->x1 - region->x0, region->y1 - region->y0};
+            r.decoded = 1;
+        }
+        struct Release {
+            imc_buf *b;
+            ~Release() { imc_buf_release(b); }
+        } hold{buf};
+        ic_image v = buf->img;
+        v.data = static_cast<uint8_t *>(buf->img.data) + static_cast<ptrdiff_t>(at.y0) * buf->img.stride + at.x0;
+        v.width = at.x1 - at.x0;
+        v.height = at.y1 - at.y0;
+        const double t1 = now_ms();
+        r.ms_decode = t1 - t0;
+        r.rc = sharp_measure_tiles(&v, box, iso, tiles, n_tiles, static_cast<sharp_features *>(features), r.es_q75);
+        if (n_q > 0) {
+            const ic_status s = sharp_u8_percentiles(&v, box, q, n_q, r.pct);
+            if (s != IC_OK) return lib_status(s, sharp_last_error());
+        }
+        r.ms_measure = now_ms() - t1;
+        *out = r;
         return IC_OK;
     });
 }

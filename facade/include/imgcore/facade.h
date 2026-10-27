@@ -171,6 +171,32 @@ IMC_API ic_status imc_frame_band(imc_frame *f, imc_buf **out, ic_box *rect);
 /* Drops the frame's decoded read. */
 IMC_API void imc_frame_drop_band(imc_frame *f);
 
+/* ---------------------------------------------------------------------------------------------- JPEG read composite
+ * imc_jpeg_read: the JPEG side of Magpie's first pass (fastframe.analyse with boxbackend.cpp_box_measure) in one call: the
+ * grey decode of region (sharp_jpeg_decode, full-resolution image px, scale 1), Box Edges on box (sharp_measure_tiles with
+ * the tile sizes tiles[0..n_tiles), box in region px) and the percentiles q of box clipped to the region
+ * (sharp_u8_percentiles). The decoded grey stays with the frame (imc_frame_jpeg): a later call whose region lies inside it,
+ * with an even offset (the library rounds its box region's origin down to an even pixel), decodes nothing (a re-rate on
+ * another box). f may be NULL (a plain JPEG file: nothing is kept); f's JPEG must be the bytes given, which the caller
+ * keeps the same for one frame. Every number equals the separate library calls'. */
+typedef struct imc_jpeg_result {
+    int32_t version; /* IMC_JPEG_READ_VERSION */
+    int32_t rc; /* sharp_measure_tiles status (0 measured, IC_E_SMALL for a box under 32 px, ...) */
+    int32_t decoded; /* 1 when this call decoded, 0 when it reused the frame's grey */
+    int32_t n_q;
+    float es_q75[8]; /* per tile size, NaN when the pass has no qualifying tile */
+    double pct[16]; /* the percentiles, NaN for an empty clipped box */
+    double ms_decode, ms_measure;
+    int32_t reserved[8];
+} imc_jpeg_result;
+#define IMC_JPEG_READ_VERSION 1
+/*   features: the sharp_features struct of sharp.h (features_size = sharp_struct_size(SHARP_STRUCT_FEATURES)). */
+IMC_API ic_status imc_jpeg_read(imc_frame *f, const void *jpeg, size_t size, const ic_box *region, const ic_box *box,
+                                float iso, const int32_t *tiles, int32_t n_tiles, const double *q, int32_t n_q,
+                                void *features, size_t features_size, imc_jpeg_result *out);
+/* The frame's decoded JPEG grey (one more reference for the caller) and its image rectangle; *out NULL when none. */
+IMC_API ic_status imc_frame_jpeg(imc_frame *f, imc_buf **out, ic_box *rect);
+
 /* ---------------------------------------------------------------------------------------------- measurements
  * Thin wrappers over sharplib that take buffers, so a binding passes handles. Values are exactly sharplib's. */
 
